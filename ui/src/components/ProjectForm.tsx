@@ -36,7 +36,7 @@ export default function ProjectForm({ project, templates, defaultRoot, onDone, o
     project?.ignorePatterns ?? firstTpl?.patterns ?? [],
   );
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
-  const [respectGitignore, setRespectGitignore] = useState(project?.respectGitignore ?? true);
+  const [respectGitignore, setRespectGitignore] = useState(project?.respectGitignore ?? false);
   const [active, setActive] = useState(project?.active ?? true);
 
   const s0 = project?.schedule;

@@ -154,3 +154,45 @@ fn missing_marker_fails_validation() {
     validate_for_run(&project(id, &src, &dst)).unwrap();
     assert!(!dst.join(".backupmanager.write-test").exists());
 }
+
+#[test]
+fn paths_overlap_detects_nesting_including_nonexistent_tails() {
+    use backup_core::destination::paths_overlap;
+    let t = tempfile::tempdir().unwrap();
+    let src = t.path().join("src");
+    let other = t.path().join("other");
+    fs::create_dir(&src).unwrap();
+    fs::create_dir(&other).unwrap();
+    // equal, nested either way, and not-yet-existing tails
+    assert!(paths_overlap(&src, &src));
+    assert!(paths_overlap(&src, &src.join("backup")));
+    assert!(paths_overlap(&src.join("a/b/c"), &src));
+    assert!(paths_overlap(&src.join("x/../y"), &src));
+    assert!(!paths_overlap(&src, &other));
+    assert!(!paths_overlap(&src, &other.join("new/dir")));
+    assert!(!paths_overlap(&t.path().join("srcx"), &src)); // prefix of name only
+    // a symlinked ancestor still counts as nested
+    let link = t.path().join("link");
+    std::os::unix::fs::symlink(&src, &link).unwrap();
+    assert!(paths_overlap(&link.join("not/yet"), &src));
+}
+
+#[test]
+fn write_probe_keeps_preexisting_write_test_file() {
+    use backup_core::destination::WRITE_TEST_FILE;
+    let t = tempfile::tempdir().unwrap();
+    let src = t.path().join("src");
+    let dst = t.path().join("dst");
+    fs::create_dir(&src).unwrap();
+    let id = Uuid::new_v4();
+    init_destination(&dst, id, true).unwrap();
+    fs::write(dst.join(WRITE_TEST_FILE), b"user data").unwrap();
+    validate_for_run(&project(id, &src, &dst)).unwrap();
+    assert_eq!(fs::read(dst.join(WRITE_TEST_FILE)).unwrap(), b"user data");
+    let leftovers: Vec<_> = fs::read_dir(&dst)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(WRITE_TEST_FILE) && n != WRITE_TEST_FILE)
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}

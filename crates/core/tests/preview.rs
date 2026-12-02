@@ -32,3 +32,17 @@ fn preview_counts_and_top_ignored() {
     );
     assert_eq!(res.top_ignored.len(), 2);
 }
+
+#[test]
+fn preview_excludes_root_marker_and_write_test_like_the_engine() {
+    use backup_core::destination::{MARKER_FILE, WRITE_TEST_FILE};
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    put(r, "a.txt", 10);
+    put(r, MARKER_FILE, 50);
+    put(r, WRITE_TEST_FILE, 7);
+    put(r, &format!("sub/{MARKER_FILE}"), 3);
+    let res = preview(r, &[], false).unwrap();
+    assert_eq!(res.included_files, 2);
+    assert_eq!(res.included_bytes, 13);
+}

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use backup_core::destination::{DestError, DestinationState, init_destination};
+use backup_core::destination::{DestError, DestinationState, init_destination, paths_overlap};
 use backup_core::preview::PreviewResult;
 use backup_core::{
     AppConfig, Project, RunSummary, Schedule, Settings, all_templates, patterns_for,
@@ -33,6 +33,9 @@ pub fn validate_project(p: &Project) -> Result<(), String> {
     if p.destination.as_os_str().is_empty() {
         return Err("Backup destination is required".into());
     }
+    if !p.source.is_absolute() || !p.destination.is_absolute() {
+        return Err("Folders must be absolute paths".into());
+    }
     if p.source == p.destination {
         return Err("Source and destination must be different folders".into());
     }
@@ -53,6 +56,38 @@ pub fn validate_project(p: &Project) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Save-time destination checks and setup. `all` is every saved project (may include
+/// `project` itself). All overlap checks run before anything is created on disk.
+pub fn prepare_destination(
+    project: &Project,
+    all: &[Project],
+    allow_non_empty: bool,
+) -> Result<(), String> {
+    if paths_overlap(&project.source, &project.destination) {
+        return Err("Source and backup folders must not be inside each other".into());
+    }
+    for other in all.iter().filter(|o| o.id != project.id) {
+        if paths_overlap(&project.destination, &other.source) {
+            return Err(format!(
+                "Backup folder overlaps another project's source folder: {}",
+                other.name
+            ));
+        }
+        if paths_overlap(&project.source, &other.destination) {
+            return Err(format!(
+                "Source folder overlaps another project's backup folder: {}",
+                other.name
+            ));
+        }
+    }
+    // Every save (re)checks the destination: Missing/Empty -> set up, foreign files ->
+    // confirmation, owned by this project -> nothing to do, owned by another -> error.
+    init_destination(&project.destination, project.id, allow_non_empty).map_err(|e| match e {
+        DestError::NeedsConfirmation => "needsConfirmation".to_string(),
+        other => other.to_string(),
+    })
 }
 
 fn not_found() -> String {
@@ -111,17 +146,8 @@ pub async fn save_project(
     project.last_run = existing.as_ref().and_then(|e| e.last_run.clone());
     project.last_success_at = existing.as_ref().and_then(|e| e.last_success_at);
 
-    let dest_changed = existing
-        .as_ref()
-        .is_none_or(|e| e.destination != project.destination);
-    if dest_changed {
-        init_destination(&project.destination, project.id, allow_non_empty).map_err(
-            |e| match e {
-                DestError::NeedsConfirmation => "needsConfirmation".to_string(),
-                other => other.to_string(),
-            },
-        )?;
-    }
+    let all = lock(&state.config).projects.clone();
+    prepare_destination(&project, &all, allow_non_empty)?;
 
     let saved = project.clone();
     state.update_config_and_emit(&app, move |cfg| {
@@ -312,6 +338,124 @@ mod tests {
         let mut p = project();
         p.destination = p.source.clone();
         assert!(validate_project(&p).is_err());
+    }
+
+    #[test]
+    fn rejects_relative_paths() {
+        let mut p = project();
+        p.source = "src".into();
+        assert_eq!(
+            validate_project(&p).unwrap_err(),
+            "Folders must be absolute paths"
+        );
+        let mut p = project();
+        p.destination = "dst".into();
+        assert_eq!(
+            validate_project(&p).unwrap_err(),
+            "Folders must be absolute paths"
+        );
+    }
+
+    /// Every path under `root` with its contents (None for directories).
+    fn snapshot(root: &std::path::Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut out = vec![];
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    out.push((p.clone(), None));
+                    stack.push(p);
+                } else {
+                    out.push((p.clone(), Some(std::fs::read(&p).unwrap())));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn real(src: &std::path::Path, dst: &std::path::Path) -> Project {
+        let mut p = project();
+        p.id = Uuid::new_v4();
+        p.source = src.to_path_buf();
+        p.destination = dst.to_path_buf();
+        p
+    }
+
+    #[test]
+    fn save_rejects_destination_inside_source_without_touching_source() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        std::fs::create_dir_all(src.join("docs")).unwrap();
+        std::fs::write(src.join("docs/a.txt"), b"a").unwrap();
+        let before = snapshot(&src);
+        for dst in [src.join("backup"), src.join("docs/deeper/backup")] {
+            let e = prepare_destination(&real(&src, &dst), &[], true).unwrap_err();
+            assert_eq!(e, "Source and backup folders must not be inside each other");
+        }
+        // and the other way round: source inside the destination
+        let e = prepare_destination(&real(&src.join("docs"), &src), &[], true).unwrap_err();
+        assert_eq!(e, "Source and backup folders must not be inside each other");
+        assert_eq!(snapshot(&src), before);
+    }
+
+    #[test]
+    fn resave_sets_up_destination_whose_marker_is_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        let dst = t.path().join("dst");
+        std::fs::create_dir(&src).unwrap();
+        let p = real(&src, &dst);
+        prepare_destination(&p, &[], false).unwrap();
+        // marker lost (e.g. destination emptied); saving again, unchanged, must set it up
+        std::fs::remove_file(dst.join(backup_core::destination::MARKER_FILE)).unwrap();
+        prepare_destination(&p, std::slice::from_ref(&p), false).unwrap();
+        assert!(backup_core::destination::validate_for_run(&p).is_ok());
+        // destination now holds foreign files and no marker: needs confirmation
+        std::fs::remove_file(dst.join(backup_core::destination::MARKER_FILE)).unwrap();
+        std::fs::write(dst.join("old.txt"), b"x").unwrap();
+        let e = prepare_destination(&p, std::slice::from_ref(&p), false).unwrap_err();
+        assert_eq!(e, "needsConfirmation");
+        prepare_destination(&p, std::slice::from_ref(&p), true).unwrap();
+        // owned by this project: saves without confirmation
+        prepare_destination(&p, std::slice::from_ref(&p), false).unwrap();
+        // owned by another project: error
+        let other = real(&src, &dst);
+        assert_eq!(
+            prepare_destination(&other, &[], true).unwrap_err(),
+            "Destination belongs to another project"
+        );
+    }
+
+    #[test]
+    fn save_rejects_overlap_with_other_projects() {
+        let t = tempfile::tempdir().unwrap();
+        let a_src = t.path().join("a_src");
+        let b_src = t.path().join("b_src");
+        std::fs::create_dir(&a_src).unwrap();
+        std::fs::create_dir(&b_src).unwrap();
+        let mut a = real(&a_src, &t.path().join("a_dst"));
+        a.name = "Alpha".into();
+        prepare_destination(&a, &[], false).unwrap();
+        // B's backup folder inside A's source
+        let b = real(&b_src, &a_src.join("b_backup"));
+        let e = prepare_destination(&b, std::slice::from_ref(&a), false).unwrap_err();
+        assert_eq!(
+            e,
+            "Backup folder overlaps another project's source folder: Alpha"
+        );
+        assert!(!a_src.join("b_backup").exists());
+        // B's source inside A's backup folder
+        let b = real(&a.destination.join("inner"), &t.path().join("b_dst"));
+        let e = prepare_destination(&b, std::slice::from_ref(&a), false).unwrap_err();
+        assert_eq!(
+            e,
+            "Source folder overlaps another project's backup folder: Alpha"
+        );
+        assert!(!t.path().join("b_dst").exists());
+        // the project itself is not "another project"
+        prepare_destination(&a, std::slice::from_ref(&a), false).unwrap();
     }
 
     #[test]

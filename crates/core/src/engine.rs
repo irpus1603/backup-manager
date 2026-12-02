@@ -1,5 +1,5 @@
 use crate::copy::{copy_file_atomic, move_aside, needs_copy, sync_symlink};
-use crate::destination::{MARKER_FILE, validate_for_run};
+use crate::destination::{MARKER_FILE, is_reserved_root_name, validate_for_run};
 use crate::model::{FileError, MAX_STORED_ERRORS, Project, RunStatus, RunSummary};
 use crate::rules::build_walker;
 use chrono::{Local, Utc};
@@ -137,6 +137,13 @@ pub fn run_backup_with_hook(
             Some(t) => t,
             None => continue,
         };
+        // The destination's marker / write-probe live at its root: never copy over them.
+        if entry.depth() == 1 && is_reserved_root_name(entry.file_name()) {
+            if ft.is_dir() {
+                skipped_dirs.push(rel_path.clone());
+            }
+            continue;
+        }
 
         if case_insensitive {
             let key = rel.to_lowercase();

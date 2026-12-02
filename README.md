@@ -1,8 +1,9 @@
 # Backup Manager
 
-A small macOS menu-bar-style desktop app (Tauri 2 + React) that backs up project folders to a
-destination you choose. Each project has ignore rules (e.g. a Rust, Node or custom template),
-an optional schedule, and a run history. Backups are incremental (size + mtime) and never
+A small macOS desktop app (Tauri 2 + React) that backs up project folders to a destination
+you choose. It runs as a regular Dock app; closing the window keeps it running in the Dock.
+Each project has ignore rules (e.g. a Rust, Node or custom template), an optional schedule,
+and a run history. Backups are incremental (size + mtime) and never
 delete files from the destination.
 
 ## Requirements

@@ -224,6 +224,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
+ "tempfile",
  "tokio",
  "uuid",
 ]
@@ -236,6 +237,7 @@ dependencies = [
  "chrono-tz",
  "filetime",
  "ignore",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

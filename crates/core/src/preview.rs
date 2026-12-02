@@ -1,5 +1,6 @@
 //! Read-only dry scan showing what ignore rules would include/skip.
 
+use crate::destination::is_reserved_root_name;
 use crate::rules::build_walker;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -45,7 +46,13 @@ pub fn preview(
     patterns: &[String],
     respect_gitignore: bool,
 ) -> Result<PreviewResult, String> {
-    let included = collect_files(source, build_walker(source, patterns, respect_gitignore)?);
+    let mut included = collect_files(source, build_walker(source, patterns, respect_gitignore)?);
+    // Same as the engine: root-level marker / write-probe entries are never backed up.
+    included.retain(|rel, _| {
+        rel.components()
+            .next()
+            .is_none_or(|c| !is_reserved_root_name(c.as_os_str()))
+    });
     let full = collect_files(source, build_walker(source, &[], false)?);
 
     let mut included_dirs: HashSet<PathBuf> = HashSet::new();

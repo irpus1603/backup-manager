@@ -55,10 +55,15 @@ pub fn copy_file_atomic(src: &Path, dest: &Path) -> io::Result<u64> {
         .write(true)
         .create_new(true)
         .open(&tmp)?;
+    let replacing = fs::symlink_metadata(dest).is_ok();
     // From here on the temp file was created by this call.
     let result = (|| {
-        let bytes = io::copy(&mut input, &mut out)?;
+        let bytes = copy_contents(&mut input, &mut out)?;
         out.set_permissions(meta.permissions())?;
+        if replacing {
+            // Make the new data durable before it replaces the previous backup.
+            out.sync_all()?;
+        }
         drop(out);
         filetime::set_file_mtime(&tmp, mtime)?;
         fs::rename(&tmp, dest)?;
@@ -68,6 +73,39 @@ pub fn copy_file_atomic(src: &Path, dest: &Path) -> io::Result<u64> {
         let _ = fs::remove_file(&tmp); // our own temp file only
     }
     result
+}
+
+/// Copies data plus extended attributes (Finder tags, resource forks, ...) and ACLs.
+/// BSD flags/owner (COPYFILE_STAT) are deliberately not copied: an immutable flag on the
+/// temp file would block the mtime update and the atomic rename. If the destination
+/// file system rejects the metadata, the data alone is copied.
+#[cfg(target_os = "macos")]
+fn copy_contents(input: &mut fs::File, out: &mut fs::File) -> io::Result<u64> {
+    use std::io::Seek;
+    use std::os::fd::AsRawFd;
+    let (src_fd, dst_fd) = (input.as_raw_fd(), out.as_raw_fd());
+    let fcopy = |flags: libc::copyfile_flags_t| {
+        // SAFETY: both descriptors stay open for the whole call; a null state is allowed.
+        let rc = unsafe { libc::fcopyfile(src_fd, dst_fd, std::ptr::null_mut(), flags) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    };
+    if fcopy(libc::COPYFILE_DATA | libc::COPYFILE_XATTR | libc::COPYFILE_ACL).is_err() {
+        // Start over with data only (our own temp file, created by the caller).
+        input.rewind()?;
+        out.set_len(0)?;
+        out.rewind()?;
+        fcopy(libc::COPYFILE_DATA)?;
+    }
+    Ok(out.metadata()?.len())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_contents(input: &mut fs::File, out: &mut fs::File) -> io::Result<u64> {
+    io::copy(input, out)
 }
 
 /// Rename `dest` to `<name>.bm-conflict-<YYYYMMDD-HHMMSS>` (never overwrites an existing entry).

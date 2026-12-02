@@ -310,3 +310,55 @@ fn failed_dir_prep_does_not_write_through_symlink() {
     assert!(s.error_count >= 1, "{:?}", s);
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn source_root_marker_and_write_test_are_not_copied() {
+    let e = env();
+    write(&e.src.join("a.txt"), "a");
+    let foreign = Uuid::new_v4();
+    write(
+        &e.src.join(destination::MARKER_FILE),
+        &format!("{{\"projectId\":\"{foreign}\"}}"),
+    );
+    write(&e.src.join(destination::WRITE_TEST_FILE), "probe");
+    // nested copies (not at the root) are ordinary files and are backed up
+    write(&e.src.join("sub").join(destination::MARKER_FILE), "nested");
+    let p = project(&e.src, &e.dst);
+    let s = run(&p);
+    assert_eq!(s.status, RunStatus::Success, "{:?}", s);
+    assert_eq!(s.files_copied, 2);
+    let marker = fs::read_to_string(e.dst.join(destination::MARKER_FILE)).unwrap();
+    assert!(marker.contains(&p.id.to_string()), "{marker}");
+    assert!(!e.dst.join(destination::WRITE_TEST_FILE).exists());
+    assert!(e.dst.join("sub").join(destination::MARKER_FILE).is_file());
+    let s = run(&p);
+    assert_eq!(s.status, RunStatus::Success, "{:?}", s);
+}
+
+#[test]
+fn copy_keeps_extended_attributes() {
+    let e = env();
+    let f = e.src.join("tagged.txt");
+    write(&f, "data");
+    let ok = std::process::Command::new("xattr")
+        .args(["-w", "com.example.bmtest", "hello"])
+        .arg(&f)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let p = project(&e.src, &e.dst);
+    let s = run(&p);
+    assert_eq!(s.status, RunStatus::Success, "{:?}", s);
+    let out = std::process::Command::new("xattr")
+        .args(["-p", "com.example.bmtest"])
+        .arg(e.dst.join("tagged.txt"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "xattr missing on backup copy");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
+    assert_eq!(
+        fs::read_to_string(e.dst.join("tagged.txt")).unwrap(),
+        "data"
+    );
+}
