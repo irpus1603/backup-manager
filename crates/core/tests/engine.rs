@@ -28,11 +28,7 @@ fn env() -> Env {
 
 fn project(src: &Path, dst: &Path) -> Project {
     let id = Uuid::new_v4();
-    fs::write(
-        dst.join(destination::MARKER_FILE),
-        format!("{{\"projectId\":\"{id}\"}}"),
-    )
-    .unwrap();
+    destination::init_destination(dst, id, true).unwrap();
     Project {
         id,
         name: "t".into(),
@@ -301,12 +297,16 @@ fn stale_tmp_regular_file_is_replaced() {
 fn failed_dir_prep_does_not_write_through_symlink() {
     let e = env();
     let outside = tempfile::tempdir().unwrap();
-    write(&e.src.join("d/f.txt"), "f");
+    write(&e.src.join("sub/d/f.txt"), "f");
     let p = project(&e.src, &e.dst);
-    std::os::unix::fs::symlink(outside.path(), e.dst.join("d")).unwrap();
-    chmod(&e.dst, 0o555); // rename (move_aside) fails
+    // read-only parent below the destination root (the root itself must stay
+    // writable to pass validation) so rename (move_aside) of the symlink fails
+    let parent = e.dst.join("sub");
+    fs::create_dir(&parent).unwrap();
+    std::os::unix::fs::symlink(outside.path(), parent.join("d")).unwrap();
+    chmod(&parent, 0o555);
     let s = run(&p);
-    chmod(&e.dst, 0o755);
+    chmod(&parent, 0o755);
     assert!(s.error_count >= 1, "{:?}", s);
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }

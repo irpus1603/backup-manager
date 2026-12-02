@@ -12,7 +12,13 @@ fn touch(root: &Path, rel: &str, content: &str) {
 fn rel_paths(root: &Path, w: ignore::Walk) -> BTreeSet<String> {
     w.filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .map(|e| e.path().strip_prefix(root).unwrap().to_string_lossy().into_owned())
+        .map(|e| {
+            e.path()
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect()
 }
 

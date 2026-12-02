@@ -6,34 +6,74 @@ pub struct Template {
     pub patterns: &'static [&'static str],
 }
 
-pub const GENERAL: &[&str] = &[".DS_Store", "._*", ".Spotlight-V100", ".Trashes", "*.swp", "*~"];
+pub const GENERAL: &[&str] = &[
+    ".DS_Store",
+    "._*",
+    ".Spotlight-V100",
+    ".Trashes",
+    "*.swp",
+    "*~",
+];
 
 static TEMPLATES: &[Template] = &[
-    Template { id: "none", label: "None", patterns: &[] },
+    Template {
+        id: "none",
+        label: "None",
+        patterns: &[],
+    },
     Template {
         id: "python",
         label: "Python",
         patterns: &[
-            "__pycache__/", "*.pyc", ".venv/", "venv/", "env/", ".pytest_cache/",
-            ".mypy_cache/", ".ruff_cache/", ".tox/", "build/", "dist/", "*.egg-info/",
+            "__pycache__/",
+            "*.pyc",
+            ".venv/",
+            "venv/",
+            "env/",
+            ".pytest_cache/",
+            ".mypy_cache/",
+            ".ruff_cache/",
+            ".tox/",
+            "build/",
+            "dist/",
+            "*.egg-info/",
         ],
     },
     Template {
         id: "node",
         label: "Node / React",
         patterns: &[
-            "node_modules/", "dist/", "build/", ".next/", ".nuxt/", ".turbo/",
-            ".parcel-cache/", "coverage/", ".cache/",
+            "node_modules/",
+            "dist/",
+            "build/",
+            ".next/",
+            ".nuxt/",
+            ".turbo/",
+            ".parcel-cache/",
+            "coverage/",
+            ".cache/",
         ],
     },
-    Template { id: "rust", label: "Rust", patterns: &["target/"] },
-    Template { id: "go", label: "Go", patterns: &["vendor/", "bin/"] },
+    Template {
+        id: "rust",
+        label: "Rust",
+        patterns: &["target/"],
+    },
+    Template {
+        id: "go",
+        label: "Go",
+        patterns: &["vendor/", "bin/"],
+    },
     Template {
         id: "java",
         label: "Java / Kotlin",
         patterns: &["target/", "build/", ".gradle/", "out/", "*.class"],
     },
-    Template { id: "dotnet", label: ".NET", patterns: &["bin/", "obj/"] },
+    Template {
+        id: "dotnet",
+        label: ".NET",
+        patterns: &["bin/", "obj/"],
+    },
     Template {
         id: "flutter",
         label: "Flutter / Dart",
