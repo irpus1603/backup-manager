@@ -82,6 +82,15 @@ pub fn prepare_destination(
             ));
         }
     }
+    // A missing destination is only created inside an existing folder, so an unplugged
+    // drive never makes the backup land on the internal disk.
+    let dest = &project.destination;
+    if !dest.is_dir() && !dest.parent().is_some_and(|p| p.is_dir()) {
+        return Err(format!(
+            "Backup destination's parent folder not found (drive not connected?): {}",
+            dest.display()
+        ));
+    }
     // Every save (re)checks the destination: Missing/Empty -> set up, foreign files ->
     // confirmation, owned by this project -> nothing to do, owned by another -> error.
     init_destination(&project.destination, project.id, allow_non_empty).map_err(|e| match e {
@@ -426,6 +435,26 @@ mod tests {
             prepare_destination(&other, &[], true).unwrap_err(),
             "Destination belongs to another project"
         );
+    }
+
+    #[test]
+    fn save_refuses_missing_destination_whose_parent_is_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        std::fs::create_dir(&src).unwrap();
+        let drive = t.path().join("Drive");
+        let p = real(&src, &drive.join("Backups/x"));
+        for all in [&[][..], std::slice::from_ref(&p)] {
+            let e = prepare_destination(&p, all, true).unwrap_err();
+            assert_eq!(
+                e,
+                format!(
+                    "Backup destination's parent folder not found (drive not connected?): {}",
+                    p.destination.display()
+                )
+            );
+            assert!(!drive.exists());
+        }
     }
 
     #[test]
