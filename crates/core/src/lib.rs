@@ -1,10 +1,14 @@
 pub mod config;
+pub mod copy;
+pub mod destination;
+pub mod engine;
 pub mod fsutil;
 pub mod model;
 pub mod rules;
 pub mod templates;
 
 pub use config::ConfigStore;
+pub use engine::{Progress, run_backup};
 pub use fsutil::write_atomic;
 pub use model::*;
 pub use rules::build_walker;
