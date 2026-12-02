@@ -4,6 +4,7 @@ pub mod destination;
 pub mod engine;
 pub mod fsutil;
 pub mod model;
+pub mod preview;
 pub mod rules;
 pub mod templates;
 
