@@ -6,7 +6,9 @@ pub mod fsutil;
 pub mod history;
 pub mod model;
 pub mod preview;
+pub mod queue;
 pub mod rules;
+pub mod schedule;
 pub mod templates;
 
 pub use config::ConfigStore;
@@ -14,5 +16,7 @@ pub use engine::{Progress, run_backup};
 pub use fsutil::write_atomic;
 pub use history::{HistoryStore, MAX_HISTORY};
 pub use model::*;
+pub use queue::JobQueue;
 pub use rules::build_walker;
+pub use schedule::{is_due, next_run};
 pub use templates::{GENERAL, Template, all_templates, patterns_for};
