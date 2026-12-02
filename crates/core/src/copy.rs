@@ -35,9 +35,31 @@ fn tmp_path(dest: &Path) -> io::Result<PathBuf> {
 #[allow(deprecated)] // filetime::set_file_mtime is the specified API
 pub fn copy_file_atomic(src: &Path, dest: &Path) -> io::Result<u64> {
     let tmp = tmp_path(dest)?;
+    let mut input = fs::File::open(src)?;
+    let meta = input.metadata()?;
+    let mtime = FileTime::from_system_time(meta.modified()?);
+    // A stale temp entry (regular file or symlink) is ours: remove the entry itself.
+    // Removing a symlink never touches its target, and create_new below never follows one.
+    match fs::symlink_metadata(&tmp) {
+        Ok(m) if m.file_type().is_file() || m.file_type().is_symlink() => fs::remove_file(&tmp)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "temporary path is occupied by a directory",
+            ));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    // From here on the temp file was created by this call.
     let result = (|| {
-        let mtime = FileTime::from_system_time(fs::metadata(src)?.modified()?);
-        let bytes = fs::copy(src, &tmp)?;
+        let bytes = io::copy(&mut input, &mut out)?;
+        out.set_permissions(meta.permissions())?;
+        drop(out);
         filetime::set_file_mtime(&tmp, mtime)?;
         fs::rename(&tmp, dest)?;
         Ok(bytes)

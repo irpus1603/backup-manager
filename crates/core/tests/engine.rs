@@ -267,3 +267,46 @@ fn needs_copy_tolerates_one_second_mtime_skew() {
     set_file_mtime(&d, FileTime::from_unix_time(1_600_000_098, 0)).unwrap();
     assert!(needs_copy(&m, &d).unwrap());
 }
+
+fn stale_tmp_case(make: impl Fn(&Path, &Path)) {
+    let e = env();
+    let outside = tempfile::tempdir().unwrap();
+    let sentinel = outside.path().join("sentinel");
+    fs::write(&sentinel, "precious").unwrap();
+    chmod(&sentinel, 0o640);
+    write(&e.src.join("a.txt"), "hello");
+    let p = project(&e.src, &e.dst);
+    make(&e.dst.join(".a.txt.bmtmp"), &sentinel);
+    let s = run(&p);
+    assert_eq!(s.status, RunStatus::Success, "{:?}", s);
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "precious");
+    assert_eq!(
+        fs::metadata(&sentinel).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(fs::read_to_string(e.dst.join("a.txt")).unwrap(), "hello");
+}
+
+#[test]
+fn stale_tmp_symlink_is_not_followed() {
+    stale_tmp_case(|tmp, sentinel| std::os::unix::fs::symlink(sentinel, tmp).unwrap());
+}
+
+#[test]
+fn stale_tmp_regular_file_is_replaced() {
+    stale_tmp_case(|tmp, _| fs::write(tmp, "stale junk").unwrap());
+}
+
+#[test]
+fn failed_dir_prep_does_not_write_through_symlink() {
+    let e = env();
+    let outside = tempfile::tempdir().unwrap();
+    write(&e.src.join("d/f.txt"), "f");
+    let p = project(&e.src, &e.dst);
+    std::os::unix::fs::symlink(outside.path(), e.dst.join("d")).unwrap();
+    chmod(&e.dst, 0o555); // rename (move_aside) fails
+    let s = run(&p);
+    chmod(&e.dst, 0o755);
+    assert!(s.error_count >= 1, "{:?}", s);
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}

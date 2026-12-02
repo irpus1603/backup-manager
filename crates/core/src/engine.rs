@@ -161,7 +161,12 @@ pub fn run_backup_with_hook(
 
         let dest = dest_root.join(&rel_path);
         let res: io::Result<()> = if ft.is_dir() {
-            handle_dir(&dest)
+            let r = handle_dir(&dest);
+            if r.is_err() {
+                // never process descendants of a dir we could not safely prepare
+                skipped_dirs.push(rel_path.clone());
+            }
+            r
         } else if ft.is_symlink() {
             st.summary.files_scanned += 1;
             handle_symlink(path, &dest).map(|_| ())
